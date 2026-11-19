@@ -115,16 +115,39 @@ def test_quit_without_a_process_does_nothing(world: World) -> None:
 
 def test_quit_sends_sigterm_and_stops_there(world: World) -> None:
     pid = world.add_running("-r", "ROM000069")
-    assert vita3k.quit_running(world.runtime(), timeout=10) == {"quit": True, "pid": pid, "signal": "SIGTERM"}
+    assert vita3k.quit_running(world.runtime(), timeout=10) == {"quit": True, "pids": [pid], "signal": "SIGTERM"}
     assert world.events == ["SIGTERM"]
 
 
 def test_quit_escalates_to_sigkill_after_the_timeout(binary: Path) -> None:
     world = World(binary, ignore_term=True)
     pid = world.add_running("-r", "ROM000069")
-    assert vita3k.quit_running(world.runtime(), timeout=3) == {"quit": True, "pid": pid, "signal": "SIGKILL"}
+    assert vita3k.quit_running(world.runtime(), timeout=3) == {"quit": True, "pids": [pid], "signal": "SIGKILL"}
     assert world.events == ["SIGTERM", "SIGKILL"]
     assert world.now >= 3
+
+
+def test_quit_signals_every_matching_process(world: World) -> None:
+    pids = [world.add_running("-r", "ROM000069"), world.add_running("-r", "ROM000070")]
+    assert vita3k.quit_running(world.runtime()) == {"quit": True, "pids": pids, "signal": "SIGTERM"}
+    assert world.events == ["SIGTERM", "SIGTERM"]
+    assert world.procs == []
+
+
+def test_quit_kills_only_the_survivors_of_sigterm(world: World) -> None:
+    gone, stuck = world.add_running("-r", "ROM000069"), world.add_running("-r", "ROM000070")
+    world.stubborn.add(stuck)
+    result = vita3k.quit_running(world.runtime(), timeout=3)
+    assert result == {"quit": True, "pids": [gone, stuck], "signal": "SIGKILL"}
+    assert world.events == ["SIGTERM", "SIGTERM", "SIGKILL"]
+
+
+def test_quit_fails_when_a_process_survives_sigkill(world: World) -> None:
+    pid = world.add_running("-r", "ROM000069")
+    world.stubborn.add(pid)
+    world.immortal.add(pid)
+    with pytest.raises(ToolError, match=rf"^quit: Vita3K still running after SIGKILL \(pids \[{pid}\]\)"):
+        vita3k.quit_running(world.runtime(), timeout=3)
 
 
 def test_launch_rejects_a_bad_title_id_before_starting_anything(world: World) -> None:
@@ -173,6 +196,21 @@ def test_launch_wait_for_ignores_log_lines_from_before_the_launch(world: World, 
     world.on_spawn = lambda argv: (data / "vita3k.log").open("a").write("Game started: VitaSSH (ROM000069)\n")
     result = vita3k.launch("ROM000069", wait_for=r"Game started: (\w+)", rt=world.runtime())
     assert result["matched"] == "Game started: VitaSSH"
+
+
+def test_launch_wait_for_survives_a_log_the_new_process_truncates(world: World, data: Path) -> None:
+    data.mkdir(parents=True)
+    (data / "vita3k.log").write_text("x" * 5000)
+    world.on_spawn = lambda argv: (data / "vita3k.log").write_text("Game started: VitaSSH (ROM000069)\n")
+    assert vita3k.launch("ROM000069", wait_for="Game started", rt=world.runtime())["matched"] == "Game started"
+
+
+def test_install_survives_a_log_the_new_process_truncates(world: World, data: Path, tmp_path: Path) -> None:
+    data.mkdir(parents=True)
+    (data / "vita3k.log").write_text("x" * 5000)
+    vpk = make_vpk(tmp_path / "app.vpk", "ROM000069", "VitaSSH")
+    world.on_spawn = lambda argv: (data / "vita3k.log").write_text("VitaSSH (App) [ROM000069] installed successfully!\n")
+    assert vita3k.install(vpk, rt=world.runtime())["installed"] is True
 
 
 def test_launch_wait_for_times_out_with_the_log_tail(world: World, data: Path) -> None:
@@ -274,10 +312,11 @@ def test_deploy_installs_then_launches_and_waits(world: World, data: Path, tmp_p
     assert result["matched"] == "Game started"
 
 
-def test_log_text_after_offset_and_wait_use_the_data_root_log(data: Path) -> None:
+def test_log_text_reads_the_data_root_log_and_reset_removes_it(data: Path) -> None:
+    assert vita3k.log_text() == ""
     data.mkdir(parents=True)
     (data / "vita3k.log").write_text("one\ntwo\n")
-    assert vita3k.log_offset() == 8
-    (data / "vita3k.log").open("a").write("three\n")
-    assert vita3k.log_text_since(8) == "three\n"
-    assert re.search("three", vita3k.log_text_since(0))
+    assert vita3k.log_text() == "one\ntwo\n"
+    vita3k.reset_log()
+    assert vita3k.log_text() == ""
+    vita3k.reset_log()

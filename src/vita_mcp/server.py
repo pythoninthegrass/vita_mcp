@@ -88,7 +88,7 @@ async def launch(
 
 @mcp.tool(name="quit")
 async def quit_emulator(timeout: float = 10.0) -> CallToolResult:
-    """Quit the running Vita3K with SIGTERM, escalating to SIGKILL if it has not exited after timeout seconds. Returns whether one was running."""
+    """Quit every running Vita3K with SIGTERM, SIGKILL the ones still alive after timeout seconds, and fail if any survives that. Nothing running is not an error; returns the pids that were quit."""
     _encoding()
     return _encode(await anyio.to_thread.run_sync(lambda: vita3k.quit_running(RUNTIME, timeout)), wrap=False)
 

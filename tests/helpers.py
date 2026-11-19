@@ -46,6 +46,8 @@ class World:
     def __init__(self, binary: Path, ignore_term: bool = False) -> None:
         self.binary = binary
         self.ignore_term = ignore_term
+        self.stubborn: set[int] = set()
+        self.immortal: set[int] = set()
         self.now = 0.0
         self.procs: list[Proc] = []
         self.spawned: list[list[str]] = []
@@ -67,7 +69,10 @@ class World:
 
     def _kill(self, pid: int, sig: int) -> None:
         self.events.append(signal.Signals(sig).name)
-        if sig == signal.SIGKILL or (sig == signal.SIGTERM and not self.ignore_term):
+        ignored = (sig == signal.SIGTERM and (self.ignore_term or pid in self.stubborn)) or (
+            sig == signal.SIGKILL and pid in self.immortal
+        )
+        if not ignored:
             self.procs = [p for p in self.procs if p.pid != pid]
 
     def _sleep(self, seconds: float) -> None:

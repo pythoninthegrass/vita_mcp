@@ -16,6 +16,7 @@ LIFETIME = 60.0
 data = Path(os.environ["VITA3K_DATA"])
 log = data / "vita3k.log"
 data.mkdir(parents=True, exist_ok=True)
+log.write_text("")  # the real Vita3K truncates vita3k.log on every start
 
 
 def say(line: str) -> None:

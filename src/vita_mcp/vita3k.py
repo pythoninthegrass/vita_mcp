@@ -162,71 +162,88 @@ def log_path() -> Path:
     return settings.vita3k_data() / "vita3k.log"
 
 
-def log_offset() -> int:
-    try:
-        return log_path().stat().st_size
-    except FileNotFoundError:
-        return 0
+def reset_log() -> None:
+    """Remove the previous run's log; Vita3K truncates vita3k.log on every start, so a size recorded earlier would point past the new log's head."""
+    log_path().unlink(missing_ok=True)
 
 
-def log_text_since(offset: int) -> str:
+def log_text() -> str:
     try:
-        with log_path().open("rb") as handle:
-            handle.seek(offset)
-            return handle.read().decode(errors="replace")
+        return log_path().read_text(errors="replace")
     except FileNotFoundError:
         return ""
 
 
-def _log_tail(offset: int) -> str:
-    lines = log_text_since(offset).splitlines()[-LOG_TAIL_LINES:]
-    return " | ".join(lines) if lines else "(no new log lines)"
+def _log_tail() -> str:
+    lines = log_text().splitlines()[-LOG_TAIL_LINES:]
+    return " | ".join(lines) if lines else "(no log lines)"
 
 
 def _alive(rt: Runtime, pid: int) -> bool:
     return any(proc.pid == pid for proc in rt.processes())
 
 
-def find_running(rt: Runtime) -> Proc | None:
-    """The first process whose command line names the configured Vita3K binary."""
+def find_all_running(rt: Runtime) -> list[Proc]:
+    """Every process whose command line names the configured Vita3K binary."""
     binary = str(settings.vita3k_bin())
-    for proc in rt.processes():
-        command = proc.command
-        if command == binary or command.startswith(binary + " ") or f" {binary} " in command or command.endswith(" " + binary):
-            return proc
-    return None
+    return [
+        proc
+        for proc in rt.processes()
+        if proc.command == binary
+        or proc.command.startswith(binary + " ")
+        or f" {binary} " in proc.command
+        or proc.command.endswith(" " + binary)
+    ]
+
+
+def find_running(rt: Runtime) -> Proc | None:
+    return next(iter(find_all_running(rt)), None)
+
+
+def _signal(rt: Runtime, pid: int, sig: signal.Signals, tool: str) -> None:
+    try:
+        rt.kill(pid, sig)
+    except ProcessLookupError:
+        pass
+    except PermissionError as error:
+        raise ToolError(f"{tool}: not allowed to signal Vita3K pid {pid}: {error}") from error
+
+
+def _wait_gone(rt: Runtime, pids: list[int], timeout: float) -> list[int]:
+    """Block until none of pids is in the process table or the timeout passes; returns the survivors."""
+    deadline = rt.clock() + timeout
+    while True:
+        alive = {proc.pid for proc in rt.processes()}
+        survivors = [pid for pid in pids if pid in alive]
+        if not survivors or rt.clock() >= deadline:
+            return survivors
+        rt.sleep(POLL_INTERVAL)
 
 
 def quit_running(rt: Runtime, timeout: float = 10.0, tool: str = "quit") -> dict:
-    """SIGTERM the running emulator, wait for it to go, and SIGKILL it if it outlives the timeout."""
-    proc = find_running(rt)
-    if proc is None:
+    """SIGTERM every running Vita3K, wait for them to go, SIGKILL the survivors and fail if any still outlives that; nothing running counts as quit."""
+    pids = [proc.pid for proc in find_all_running(rt)]
+    if not pids:
         return {"quit": False}
+    for pid in pids:
+        _signal(rt, pid, signal.SIGTERM, tool)
+    survivors = _wait_gone(rt, pids, timeout)
     sent = "SIGTERM"
-    try:
-        rt.kill(proc.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return {"quit": True, "pid": proc.pid, "signal": sent}
-    except PermissionError as error:
-        raise ToolError(f"{tool}: not allowed to signal Vita3K pid {proc.pid}: {error}") from error
-    deadline = rt.clock() + timeout
-    while _alive(rt, proc.pid):
-        if rt.clock() >= deadline:
-            sent = "SIGKILL"
-            try:
-                rt.kill(proc.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            break
-        rt.sleep(POLL_INTERVAL)
-    return {"quit": True, "pid": proc.pid, "signal": sent}
+    if survivors:
+        sent = "SIGKILL"
+        for pid in survivors:
+            _signal(rt, pid, signal.SIGKILL, tool)
+        survivors = _wait_gone(rt, survivors, timeout)
+    if survivors:
+        raise ToolError(f"{tool}: Vita3K still running after SIGKILL (pids {survivors})")
+    return {"quit": True, "pids": pids, "signal": sent}
 
 
-def _wait_for_log(pattern: re.Pattern, offset: int, timeout: float, rt: Runtime, pid: int) -> re.Match | None:
-    """Poll the log text after offset for pattern until it matches, the timeout passes or the process exits."""
+def _wait_for_log(pattern: re.Pattern, timeout: float, rt: Runtime, pid: int) -> re.Match | None:
+    """Poll the log text for pattern until it matches, the timeout passes or the process exits."""
     deadline = rt.clock() + timeout
     while True:
-        match = pattern.search(log_text_since(offset))
+        match = pattern.search(log_text())
         if match:
             return match
         if not _alive(rt, pid) or rt.clock() >= deadline:
@@ -234,10 +251,10 @@ def _wait_for_log(pattern: re.Pattern, offset: int, timeout: float, rt: Runtime,
         rt.sleep(POLL_INTERVAL)
 
 
-def _wait_failure(tool: str, what: str, timeout: float, offset: int, rt: Runtime, pid: int) -> ToolError:
+def _wait_failure(tool: str, what: str, timeout: float, rt: Runtime, pid: int) -> ToolError:
     if _alive(rt, pid):
-        return ToolError(f"{tool}: no {what} within {timeout:g}s; log tail: {_log_tail(offset)}")
-    return ToolError(f"{tool}: Vita3K exited before a {what}; log tail: {_log_tail(offset)}")
+        return ToolError(f"{tool}: no {what} within {timeout:g}s; log tail: {_log_tail()}")
+    return ToolError(f"{tool}: Vita3K exited before a {what}; log tail: {_log_tail()}")
 
 
 def _launch_record() -> Path:
@@ -253,7 +270,7 @@ def launch(
     rt: Runtime | None = None,
     progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Quit any running instance, start the title and optionally wait for a log line that appears after the start."""
+    """Quit any running instance, start the title and optionally wait for a log line from the new run."""
     rt = rt or Runtime()
     report = progress or (lambda message: None)
     validate_title_id("launch", title_id)
@@ -265,7 +282,7 @@ def launch(
     binary = require_binary("launch")
     report("quitting any running instance")
     quit_running(rt, tool="launch")
-    offset = log_offset()
+    reset_log()
     argv = [str(binary), "-w", "--frontend", frontend]
     if log_level is not None:
         argv += ["-l", str(log_level)]
@@ -274,13 +291,20 @@ def launch(
     out.parent.mkdir(parents=True, exist_ok=True)
     report(f"starting {title_id}")
     pid = rt.spawn(argv, out)
-    result: dict = {"pid": pid, "title_id": title_id, "output": str(out), "log_offset": offset}
-    _launch_record().write_text(json.dumps({"pid": pid, "title_id": title_id, "log_offset": offset}))
+    result: dict = {"pid": pid, "title_id": title_id, "output": str(out)}
+    _launch_record().write_text(
+        json.dumps(
+            {
+                "pid": pid,
+                "title_id": title_id,
+            }
+        )
+    )
     if pattern is not None:
         report(f"waiting for {pattern.pattern!r}")
-        match = _wait_for_log(pattern, offset, timeout, rt, pid)
+        match = _wait_for_log(pattern, timeout, rt, pid)
         if match is None:
-            raise _wait_failure("launch", f"log line matched {pattern.pattern!r}", timeout, offset, rt, pid)
+            raise _wait_failure("launch", f"log line matched {pattern.pattern!r}", timeout, rt, pid)
         result["matched"] = match.group(0)
     return result
 
@@ -324,12 +348,12 @@ def install(
     binary = require_binary("install")
     report("quitting any running instance")
     quit_running(rt, tool="install")
-    offset = log_offset()
+    reset_log()
     report(f"installing {vpk.name}")
     pid = rt.spawn([str(binary), "-w", "--frontend", "sdl", str(vpk)], settings.state_dir() / "vita3k.out")
-    match = _wait_for_log(INSTALLED_PATTERN, offset, timeout, rt, pid)
+    match = _wait_for_log(INSTALLED_PATTERN, timeout, rt, pid)
     if match is None:
-        error = _wait_failure("install", "'installed successfully' line", timeout, offset, rt, pid)
+        error = _wait_failure("install", "'installed successfully' line", timeout, rt, pid)
         quit_running(rt, tool="install")
         raise error
     if not run:

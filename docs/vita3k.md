@@ -72,3 +72,12 @@ Two things that did not work: a bare `key code 125` (an instantaneous tap) left 
 
   Log: `taiHEN: loaded config.txt with 2 sections`, `taiHEN: failed to load kernel plugin: ur0:tai/missing.skprx (error -2147418110)`, `taiHEN: loading plugin for ROM000069: ur0:tai/pngshot.suprx`, `Module pngshot (at "ur0:tai/pngshot.suprx") module_start returned 0x0`. A missing plugin logs an error and the title still starts. Sections are `*KERNEL` and `*<TITLEID>`; `parse_taihen_config` has no special case for `*ALL` (source; not tested). Only the user plugin `pngshot.suprx` was tried, so kernel plugins that load are **unverified**.
 - Installed firmware version: not determined. Vita3K only prints it when it installs a PUP (`Firmware Version: 0x...`), and `sceKernelGetSystemSwVersion` is `UNIMPLEMENTED`. The share's `PSP2UPDAT.PUP` header reads 0x03600000 (3.60), but that this is the PUP installed in the profile is **unverified**.
+
+## Probe 5: lifecycle tools against the real profile
+
+Run on 2026-11-19 against the real data root, with `-w` on every launch, an empty `fs/ux0/app` and no other state beyond the installed firmware. `config.yml` kept its mtime.
+
+- `vita3k.log` is truncated on every process start: it fell from 21742 bytes to 81 when `Vita3K -d` ran. A byte offset recorded before a launch therefore points past the new log's head, so the tools delete the stale log before spawning and read from the start.
+- A GUI instance left idle for hours ignored SIGTERM for 15 s and needed SIGKILL. The freshly launched VitaSSH exited on SIGTERM.
+- `-w --frontend sdl <vpk>` installed `ROM000069` and logged the `installed successfully` line, then `Game started` for the auto-boot. A following `-r ROM000069` run logged `Game started` again.
+- `-w -d ROM000069` exited 0 and logged `App successfully deleted 'ROM000069' [VitaSSH]`; `fs/ux0/app` was empty afterwards.
