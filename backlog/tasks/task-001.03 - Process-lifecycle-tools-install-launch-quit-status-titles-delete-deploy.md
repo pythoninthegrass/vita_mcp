@@ -5,7 +5,7 @@ status: Done
 assignee:
   - claude
 created_date: '2026-11-19T17:30:00Z'
-updated_date: '2026-11-19T19:18:00Z'
+updated_date: '2026-11-19T21:49:00Z'
 labels:
   - vita3k
   - mcp
@@ -76,6 +76,12 @@ Added beyond the task text: launch fails fast when Vita3K exits before wait_for 
 UNVERIFIED against the real emulator (nothing was run against the user's profile): `Vita3K -w -d ID` behavior and exit status, the install-then-quit timing with the real 'installed successfully' line, ps command-line matching of the real binary, and that the real vita3k.log appends rather than truncates on launch (offsets assume append). A truncating log would break wait_for.
 
 host_path() (ux0:... to fs/<device>/...) lives in vita3k.py for TASK-001.05 to reuse; log_offset, log_text_since and the _wait_for_log polling are the base for TASK-001.04.
+
+Real-emulator run (2026-11-19, user-approved, real profile, `-w`): found that vita3k.log is truncated on every start, which broke launch's wait_for (offset recorded from the previous process's log). Reproduced by making tests/fake_vita3k.py truncate its log like the real one (4 tests failed), then replaced offset tracking with reset_log() before spawn and reading from the start; log_offset and log_text_since are gone, log_text and reset_log replace them. TASK-001.04 should build on log_text() and must not assume a persistent log across runs.
+
+quit_running now follows megabonk_mods' quit_game: it signals every matching process, SIGKILLs only the survivors, waits again and raises ToolError('quit: Vita3K still running after SIGKILL (pids [...])') if one outlives that; the result carries `pids` (a list) instead of `pid`. Nothing running still counts as quit.
+
+Verified against the real emulator: install of ssh_client_vita.vpk (ROM000069), launch with wait_for 'Game started', status (pid, uptime, title VitaSSH), titles, quit (SIGTERM), `-w -d` delete (exit 0), and that config.yml was left unchanged. 72 tests pass, lint passes. Details in docs/vita3k.md Probe 5.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
