@@ -18,6 +18,9 @@ dependencies = [
     "pyyaml>=6,<7",
 ]
 
+[project.scripts]
+vita-mcp = "vita_mcp.server:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9,<10",
