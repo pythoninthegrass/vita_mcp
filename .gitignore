@@ -1,0 +1,30 @@
+# OS
+.DS_Store
+.localized
+._*
+.AppleDouble
+.LSOverride
+.Spotlight-V100
+.Trashes
+
+# Agent and machine-local files
+CLAUDE.md
+CLAUDE.local.md
+.env
+
+# go-task checksum cache
+.task/
+
+# Python
+__pycache__/
+*.py[codz]
+*.egg-info/
+build/
+dist/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.hypothesis/

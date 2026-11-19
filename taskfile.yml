@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://taskfile.dev/schema.json
+
+version: "3"
+
+set: [e, u, pipefail]
+
+dotenv: [".env"]
+
+tasks:
+  default:
+    desc: List available tasks
+    cmds:
+      - task --list
+
+  test:
+    desc: Run the unit tests
+    cmds:
+      - uv run pytest {{.CLI_ARGS}}
+
+  lint:
+    desc: Lint Python and Markdown without changing files
+    cmds:
+      - uv run ruff check .
+      - uv run ruff format --check .
+      - markdownlint -c .markdownlint.jsonc "**/*.md"
+
+  format:
+    desc: Format Python
+    cmds:
+      - uv run ruff format .

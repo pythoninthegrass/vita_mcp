@@ -1,0 +1,42 @@
+fail_fast: true
+
+exclude: >-
+  (?x)^(
+      \.claude/.*|
+      backlog/.*|
+      uv\.lock
+  )$
+
+repos:
+  - repo: local
+    hooks:
+      - id: markdownlint
+        name: markdownlint
+        entry: markdownlint -c .markdownlint.jsonc
+        language: system
+        types: [markdown]
+
+      - id: ruff
+        name: ruff check
+        entry: ruff check
+        language: system
+        files: ^(src|tests)/.*\.py$
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-added-large-files
+        args: ['--maxkb=2048']
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: destroyed-symlinks
+      - id: detect-private-key
+      - id: end-of-file-fixer
+        files: \.(py|md|json|jsonc|yml|yaml|toml)$
+      - id: fix-byte-order-marker
+      - id: mixed-line-ending
+        args: ['--fix=lf']
+        files: \.(py|md|json|jsonc|yml|yaml|toml)$
+      - id: check-toml
+      - id: check-yaml
+        args: ['--unsafe']

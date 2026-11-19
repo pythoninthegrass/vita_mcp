@@ -1,0 +1,43 @@
+[project]
+name = "vita-mcp"
+version = "0.1.0"
+description = "MCP server that drives the Vita3K emulator for vita_ssh development"
+readme = "README.md"
+license = "Unlicense"
+authors = [{ name = "pythoninthegrass" }]
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "anyio>=4.9",
+    "mcp>=2.3,<3",
+    "mcp-types>=2.3,<3",
+    "pillow>=11",
+    "pydantic>=2.12",
+    "pyobjc-framework-Cocoa>=11; sys_platform == 'darwin'",
+    "pyobjc-framework-Quartz>=11; sys_platform == 'darwin'",
+    "python-decouple>=3.8",
+    "pyyaml>=6,<7",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9,<10",
+    "pytest-asyncio>=1.4,<2",
+    "pytest-xdist>=3.8,<4",
+    "ruff>=0.12",
+]
+
+[build-system]
+requires = ["uv_build>=0.9.14,<0.10"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+python_files = "test_*.py"
+python_functions = "test_*"
+asyncio_mode = "auto"
+addopts = "-n auto"
+
+[tool.uv]
+exclude-newer = "2026-11-12T00:00:00Z"
+prerelease = "allow"

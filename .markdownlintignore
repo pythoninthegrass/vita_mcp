@@ -1,0 +1,16 @@
+.claude/**
+backlog/**
+
+# Machine-local notes, excluded by a global gitignore
+**/CLAUDE.local.md
+# Symlink to AGENTS.md; scanning both reports every issue twice
+CLAUDE.md
+
+# Virtual environment
+.venv/**
+
+# Unlicense text, verbatim
+LICENSE.md
+
+# Holds a block the backlog tool rewrites, which does not pass the list-spacing rule
+AGENTS.md
