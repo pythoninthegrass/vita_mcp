@@ -11,7 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from mcp.server.mcpserver.exceptions import ToolError
 from pathlib import Path
-from vita_mcp import settings
+from vita_mcp import logs, settings
 
 TITLE_ID_PATTERN = re.compile(r"[A-Z0-9]{9}")
 INSTALLED_PATTERN = re.compile(r"\[([A-Z0-9]{9})\] installed successfully")
@@ -257,10 +257,6 @@ def _wait_failure(tool: str, what: str, timeout: float, rt: Runtime, pid: int) -
     return ToolError(f"{tool}: Vita3K exited before a {what}; log tail: {_log_tail()}")
 
 
-def _launch_record() -> Path:
-    return settings.state_dir() / "launch.json"
-
-
 def launch(
     title_id: str,
     frontend: str = "sdl",
@@ -290,16 +286,10 @@ def launch(
     out = settings.state_dir() / "vita3k.out"
     out.parent.mkdir(parents=True, exist_ok=True)
     report(f"starting {title_id}")
+    sshd_mark = logs.mark(logs.source_path("sshd"))
     pid = rt.spawn(argv, out)
     result: dict = {"pid": pid, "title_id": title_id, "output": str(out)}
-    _launch_record().write_text(
-        json.dumps(
-            {
-                "pid": pid,
-                "title_id": title_id,
-            }
-        )
-    )
+    logs.launch_record().write_text(json.dumps({"pid": pid, "title_id": title_id, "offsets": {"sshd": sshd_mark}}))
     if pattern is not None:
         report(f"waiting for {pattern.pattern!r}")
         match = _wait_for_log(pattern, timeout, rt, pid)
@@ -317,7 +307,7 @@ def status(rt: Runtime | None = None) -> dict:
     result: dict = {"running": True, "pid": proc.pid, "uptime": proc.uptime}
     title_id = None
     try:
-        record = json.loads(_launch_record().read_text())
+        record = json.loads(logs.launch_record().read_text())
         if record.get("pid") == proc.pid:
             title_id = record.get("title_id")
     except (OSError, ValueError):

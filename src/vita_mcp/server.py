@@ -10,7 +10,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, TextContent
-from vita_mcp import settings, vita3k
+from vita_mcp import logs, settings, vita3k
 
 mcp = MCPServer("vita")
 RUNTIME = vita3k.Runtime()
@@ -43,7 +43,7 @@ async def paths() -> CallToolResult:
             "data": str(data),
             "fs": str(data / "fs"),
             "vita3k_log": str(data / "vita3k.log"),
-            "sshd_log": str(data / "fs/ux0/data/vitasshd/sshd.log"),
+            "sshd_log": str(logs.source_path("sshd")),
             "state": str(settings.state_dir()),
         },
         wrap=False,
@@ -120,6 +120,22 @@ async def deploy(ctx: Context, vpk: str, title_id: str, wait_for: str | None = N
     _encoding()
     run = lambda: vita3k.deploy(vpk, title_id, wait_for, timeout, RUNTIME, _progress(ctx))  # noqa: E731
     return _encode(await anyio.to_thread.run_sync(run), wrap=False)
+
+
+@mcp.tool()
+async def log_tail(
+    source: str = "vita3k", pattern: str | None = None, since_launch: bool = True, max_lines: int = 50
+) -> CallToolResult:
+    """Last max_lines lines of a log, optionally only those matching a regex. source is vita3k (vita3k.log), stdout (the child output in the state dir) or sshd (ux0:data/vitasshd/sshd.log). since_launch skips what was written before the last launch."""
+    _encoding()
+    return _encode(await anyio.to_thread.run_sync(lambda: logs.tail(source, pattern, since_launch, max_lines)), wrap=False)
+
+
+@mcp.tool()
+async def log_wait(source: str, pattern: str, timeout: float = 30.0, since_launch: bool = True) -> CallToolResult:
+    """Wait until a line of the log matches a regex and return it; fails with the timeout and the log path otherwise. Sources and since_launch are as for log_tail."""
+    _encoding()
+    return _encode(await logs.wait(source, pattern, timeout, since_launch), wrap=False)
 
 
 def main() -> None:
