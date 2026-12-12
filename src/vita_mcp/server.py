@@ -5,12 +5,14 @@ Run: uv run vita-mcp
 """
 
 import anyio
+import base64
+import io
 import json
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp_types import CallToolResult, TextContent
-from vita_mcp import logs, settings, vita3k
+from mcp_types import CallToolResult, ImageContent, TextContent
+from vita_mcp import control, logs, settings, vita3k
 
 mcp = MCPServer("vita")
 RUNTIME = vita3k.Runtime()
@@ -136,6 +138,42 @@ async def log_wait(source: str, pattern: str, timeout: float = 30.0, since_launc
     """Wait until a line of the log matches a regex and return it; fails with the timeout and the log path otherwise. Sources and since_launch are as for log_tail."""
     _encoding()
     return _encode(await logs.wait(source, pattern, timeout, since_launch), wrap=False)
+
+
+@mcp.tool()
+async def press(buttons: list[str], hold_ms: int = 100) -> CallToolResult:
+    """Hold Vita buttons or stick directions (e.g. cross, leftstick_right) in patched Vita3K without desktop input."""
+    _encoding()
+    await control.press(buttons, hold_ms)
+    return _encode({"buttons": buttons, "hold_ms": hold_ms}, wrap=False)
+
+
+@mcp.tool()
+async def screenshot() -> CallToolResult:
+    """Capture the patched emulator's rendered game surface as an inline PNG."""
+    frame = await control.request(1)
+    stream = io.BytesIO()
+    frame.save(stream, format="PNG")
+    return CallToolResult(
+        content=[ImageContent(type="image", mime_type="image/png", data=base64.b64encode(stream.getvalue()).decode())]
+    )
+
+
+@mcp.tool()
+async def pixel(x: int, y: int) -> CallToolResult:
+    """Read a rendered pixel at top-left-relative coordinates in patched Vita3K."""
+    frame = await control.request(1)
+    if not (0 <= x < frame.width and 0 <= y < frame.height):
+        raise ToolError("Pixel outside the rendered surface")
+    return _encode({"x": x, "y": y, "rgba": bytes(frame.getpixel((x, y))).hex()}, wrap=False)
+
+
+@mcp.tool()
+async def request_quit() -> CallToolResult:
+    """Ask the patched SDL frontend to close via its event loop without sending a process signal."""
+    _encoding()
+    await control.request(3)
+    return _encode({"requested": True}, wrap=False)
 
 
 def main() -> None:
