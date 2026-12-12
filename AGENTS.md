@@ -2,7 +2,7 @@
 
 ## Project
 
-- MCP server that drives the Vita3K emulator for vita_ssh development. Currently a scaffold: packaging and lint config only. The work is tracked in `backlog/`, starting from TASK-001 (`backlog task list --plain`).
+- MCP server that drives the Vita3K emulator for vita_ssh development. The server implements process management, VPK deployment and log tools. The work is tracked in `backlog/`, starting from TASK-001 (`backlog task list --plain`).
 - Reference implementation: megabonk_mods' `src/megabonk_harness/mcp_server.py` (MCP Python SDK v2 `MCPServer`, async tools, `ToolError` for failures, json-min results).
 - `task test`, `task lint` (read-only) and `task format` are the entry points. Never pass `-f` to markdownlint: in markdownlint-cli that flag is `--fix`.
 - The server's stdout is the protocol channel, so nothing may print to it.
