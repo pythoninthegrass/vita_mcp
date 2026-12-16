@@ -37,7 +37,7 @@ Every tool also takes `variant` and `timeout` (seconds, default 10, at most 120)
 
 A successful call returns `{"command", "ok": true, "result", "assisted"}`. `result` is the game's result object unchanged.
 
-`assisted` tells evidence apart from played input. For every tool except `state` it is `true` whatever the game reports, including when `interact` returns `interacted: false`, because a command went in. For `state` it is the game's own `result.assisted`: `true` once earlier commands changed the run, `false` for a run that only had controller input, and `null` if the game omitted it. A run showing `assisted: true` is a framing or regression aid, not evidence of a played route; only `state` is usable inside a played route.
+`assisted` tells evidence apart from played input. For every tool except `state` it is `true` whatever the game reports, including when `interact` returns `interacted: false`, because a command went in. For `state` it is the game's own `result.assisted`: `true` once earlier commands changed the run, `false` for a run that only had controller input, and `null` if the game omitted it. A run showing `assisted: true` is a framing or regression aid, not evidence of a played route; only `state` is usable inside a played route. The [route tool](route.md) enforces this: its played mode has no command channel.
 
 A game error (`ok: false`) is a tool error carrying the game's error text.
 

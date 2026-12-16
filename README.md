@@ -30,6 +30,8 @@ The emulator listens on `<pid>.sock` only when enabled. One connection carries t
 
 `state`, `teleport`, `invulnerable`, `spawns`, `kill_enemies`, `interact`, `dismiss_levelup` and `load` drive the debug command queue of the Megabonk Vita preview (a `COMBAT_HARNESS=ON` build). They run only against a dedicated portable profile that carries the `.vita-mcp-harness` marker and mark every harness-driven result `assisted`. See [docs/harness.md](docs/harness.md).
 
+`play_route` plays a scripted Forest route (character, tier, stage range) either on controller input plus read-only `state` (played) or with harness commands (assisted), and returns per-stage outcomes, timings and screenshot paths. See [docs/route.md](docs/route.md).
+
 ## Development
 
 - `task test`: run the tests (`uv run pytest`).

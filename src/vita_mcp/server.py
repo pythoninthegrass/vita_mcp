@@ -8,14 +8,18 @@ import anyio
 import base64
 import io
 import json
+import threading
+import time
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent
-from vita_mcp import control, harness, logs, settings, vita3k
+from pathlib import Path
+from vita_mcp import control, harness, logs, route as route_lib, settings, vita3k
 
 mcp = MCPServer("vita")
 RUNTIME = vita3k.Runtime()
+ROUTE_LOCK = threading.Lock()
 
 
 def _encoding() -> str:
@@ -250,6 +254,109 @@ async def load(
 ) -> CallToolResult:
     """Start a run through the character screen's path. character is Sir Oofie, Fox or CL4NK (case and punctuation ignored), tier 0 to 2, stage 0 up to the tier (a later stage is reached by playing the earlier ones through the game's rules), seed the starting seed; omitted fields keep the character screen's choice and a clock-derived seed. level, map and unseeded are PC arguments and are refused before anything is sent. The game saves progress for the run, so use only the dedicated profile. Assisted."""
     return await _harness(harness.build_load(character, tier, stage, seed, level, map, unseeded), variant, timeout)
+
+
+def _route_variant(variant: str | None) -> str:
+    if variant is None:
+        running = _running_title()
+        variant = next((name for name, (title_id, _) in harness.APPS.items() if title_id == running), None)
+        if variant is None:
+            raise ToolError("no harness-capable title is running; pass variant offline")
+    if variant != "offline":
+        raise ToolError("routes need the offline title: the forest title has one character and no tiers")
+    return variant
+
+
+def _evidence_dir(evidence_dir: str | None) -> Path:
+    if evidence_dir is None:
+        path = settings.state_dir() / "routes" / f"route-{time.time_ns()}"
+    else:
+        path = Path(evidence_dir)
+    try:
+        path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    except OSError as error:
+        raise ToolError(f"evidence_dir {path} cannot be created: {error}") from error
+    return path
+
+
+def _route_driver(
+    variant: str, evidence: Path, progress: "vita3k.Callable[[str], None]", cancel: threading.Event, mode: str
+) -> route_lib.Driver:
+    """The route's hands on the real game: controller input and frames from the control socket, state and commands from the queue."""
+
+    def press(buttons: list[str], hold_ms: int) -> None:
+        anyio.from_thread.run(control.press, buttons, hold_ms)
+
+    def read_state() -> dict:
+        return harness.run(harness.build_state(), variant, 10.0, False, _running_title)["result"]
+
+    def command(payload: dict[str, object]) -> dict:
+        return harness.run(payload, variant, 10.0, True, _running_title)["result"]
+
+    def screenshot(label: str) -> str:
+        frame = anyio.from_thread.run(control.request, 1)
+        path = evidence / f"{label}.png"
+        frame.save(path, format="PNG")
+        return str(path)
+
+    return route_lib.Driver(
+        press=press,
+        state=read_state,
+        screenshot=screenshot,
+        command=command if mode == "assisted" else None,
+        clock=time.monotonic,
+        sleep=time.sleep,
+        progress=progress,
+        cancelled=cancel.is_set,
+    )
+
+
+@mcp.tool()
+async def play_route(
+    ctx: Context,
+    route: str = "forest",
+    character: str = "Sir Oofie",
+    tier: int = 0,
+    first_stage: int = 0,
+    last_stage: int | None = None,
+    mode: str = "played",
+    upgrades: list[int] | None = None,
+    stage_seconds: float = 240.0,
+    max_seconds: float = 900.0,
+    stuck_window: float = 6.0,
+    evidence_dir: str | None = None,
+    variant: str | None = None,
+) -> CallToolResult:
+    """Play a scripted route through the offline preview and return per-stage outcomes, timings and evidence screenshot paths. Blocks until the route ends, with progress notifications; max_seconds (at most 3600) caps the whole route and stage_seconds each stage. route is forest (desert and graveyard are reported as missing). character is Sir Oofie, Fox or CL4NK. tier is 0 to 2 for displayed Tier 1 to 3, the same numbering as state and load; stages run from first_stage to last_stage (default the tier's last), stage 0 up to the tier. mode played uses only controller input plus read-only state, starts through the menus, starts at stage 0 and reports a locked tier or character instead of working around it; it fails with cause assisted if the game's own state.assisted is not false at the end. mode assisted starts with load (which bypasses unlock checks, stated in the result) and may use teleport, interact, kill_enemies and dismiss_levelup, every one listed in assisted_commands. upgrades is the zero-based level-up offer indexes, cycled (default [0]). A failed route is a result with ok false, stage_reached, cause (death, stuck, timeout, locked, unexpected, assisted, error or cancelled) and recovery: the game is returned to the title screen by Start presses, or recovery.recovered is false with a relaunch hint. evidence_dir is an absolute directory, default a new one under the state directory. Needs the dedicated harness profile, a COMBAT_HARNESS offline build and the patched emulator's control socket."""
+    _encoding()
+    request = route_lib.plan(
+        route, character, tier, first_stage, last_stage, mode, upgrades or [0], stage_seconds, max_seconds, stuck_window
+    )
+    if evidence_dir is not None and not Path(evidence_dir).is_absolute():
+        raise ToolError("evidence_dir must be an absolute path")
+    data = harness.profile()
+    resolved = _route_variant(variant)
+    harness.queue_root(data, resolved, _running_title)
+    control.endpoint()
+    if ROUTE_LOCK.locked():
+        raise ToolError("a route is already running; wait for it to end or cancel the call")
+    evidence = _evidence_dir(evidence_dir)
+    cancel = threading.Event()
+    driver = _route_driver(resolved, evidence, _progress(ctx), cancel, request.mode)
+    if not ROUTE_LOCK.acquire(blocking=False):
+        raise ToolError("a route is already running; wait for it to end or cancel the call")
+
+    def work() -> dict:
+        try:
+            return route_lib.play(request, driver)
+        finally:
+            ROUTE_LOCK.release()
+
+    try:
+        result = await anyio.to_thread.run_sync(work, abandon_on_cancel=True)
+    finally:
+        cancel.set()
+    return _encode({**result, "variant": resolved, "evidence_dir": str(evidence)}, wrap=False)
 
 
 def main() -> None:
