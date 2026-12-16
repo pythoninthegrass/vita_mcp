@@ -26,6 +26,10 @@ Before starting the server, create a short, private directory with mode `0700` a
 
 The emulator listens on `<pid>.sock` only when enabled. One connection carries three big-endian unsigned 32-bit integers: operation, mask and duration in milliseconds. Operation 1 captures a frame, 2 holds input, and 3 requests shutdown. The mask uses Vita button bits 0–15 and pairs of direction bits for left X, left Y, right X and right Y starting at bit 16, negative first. A successful response is two big-endian 32-bit dimensions followed by RGBA8 bytes for capture, or two zeros otherwise. Rejected requests close without a response.
 
+## Game harness tools
+
+`state`, `teleport`, `invulnerable`, `spawns`, `kill_enemies`, `interact`, `dismiss_levelup` and `load` drive the debug command queue of the Megabonk Vita preview (a `COMBAT_HARNESS=ON` build). They run only against a dedicated portable profile that carries the `.vita-mcp-harness` marker and mark every harness-driven result `assisted`. See [docs/harness.md](docs/harness.md).
+
 ## Development
 
 - `task test`: run the tests (`uv run pytest`).

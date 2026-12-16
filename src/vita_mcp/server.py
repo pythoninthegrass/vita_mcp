@@ -12,7 +12,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import CallToolResult, ImageContent, TextContent
-from vita_mcp import control, logs, settings, vita3k
+from vita_mcp import control, harness, logs, settings, vita3k
 
 mcp = MCPServer("vita")
 RUNTIME = vita3k.Runtime()
@@ -174,6 +174,82 @@ async def request_quit() -> CallToolResult:
     _encoding()
     await control.request(3)
     return _encode({"requested": True}, wrap=False)
+
+
+def _running_title() -> str | None:
+    return vita3k.status(RUNTIME).get("title_id")
+
+
+async def _harness(payload: dict[str, object], variant: str | None, timeout: float, mutating: bool = True) -> CallToolResult:
+    _encoding()
+    run = lambda: harness.run(payload, variant, timeout, mutating, _running_title)  # noqa: E731
+    return _encode(await anyio.to_thread.run_sync(run), wrap=False)
+
+
+@mcp.tool()
+async def state(variant: str | None = None, timeout: float = 10.0) -> CallToolResult:
+    """Read the game's state through the debug command queue (screen, phase, tick, player.position as [x, z], tier, stage, health, enemies, spawns, invulnerable). Read-only: the top-level assisted is the game's own flag, true once earlier harness commands changed the run, null if the game omitted it. variant is offline (MBVK00009) or forest (MBVK00008); omitted, it follows the running title. Needs the dedicated harness profile and a COMBAT_HARNESS build."""
+    return await _harness(harness.build_state(), variant, timeout, mutating=False)
+
+
+@mcp.tool()
+async def teleport(
+    position: list[float] | None = None, cell: list[int] | None = None, variant: str | None = None, timeout: float = 10.0
+) -> CallToolResult:
+    """Move the player. Give exactly one of position ([x, z]: the Vita preview is planar, unlike the PC [x, y, z]) or cell ([cx, cz], Forest grid 0 to 14, the cell center). The game refuses spots outside the map or when the player is not in play. Assisted: the output has assisted true."""
+    return await _harness(harness.build_teleport(position, cell), variant, timeout)
+
+
+@mcp.tool()
+async def invulnerable(on: bool, variant: str | None = None, timeout: float = 10.0) -> CallToolResult:
+    """Make enemy hits stop costing shield or health (on) or restore normal damage (off); the next run start also restores it. Assisted."""
+    return await _harness(harness.build_invulnerable(on), variant, timeout)
+
+
+@mcp.tool()
+async def spawns(on: bool, variant: str | None = None, timeout: float = 10.0) -> CallToolResult:
+    """Allow ambient and final-swarm spawns (on) or stop them (off). Enemies already alive stay; the next run start turns spawns back on. Assisted."""
+    return await _harness(harness.build_spawns(on), variant, timeout)
+
+
+@mcp.tool()
+async def kill_enemies(target: str, variant: str | None = None, timeout: float = 10.0) -> CallToolResult:
+    """Kill the nearest enemy (nearest), every live enemy (all) or every boss (bosses) through the game's normal defeat rules. Returns found, killed, bossesFound, stageBossDied, truncated and up to 8 enemies. Assisted."""
+    return await _harness(harness.build_kill_enemies(target), variant, timeout)
+
+
+@mcp.tool()
+async def interact(
+    type: str | None = None,
+    max_distance: float | None = None,
+    force: bool = False,
+    variant: str | None = None,
+    timeout: float = 10.0,
+) -> CallToolResult:
+    """Press interact through the game's own rules. type is an optional substring of shrine, final-arena, portal or victory-exit (optional on the Vita: only the one interactable on offer is a candidate); max_distance limits the range. interacted:false with ok true means the game refused. force exists only to be refused: the preview never skips interaction rules. Assisted even when nothing was interacted."""
+    return await _harness(harness.build_interact(type, max_distance, force), variant, timeout)
+
+
+@mcp.tool()
+async def dismiss_levelup(choice: int = 0, variant: str | None = None, timeout: float = 10.0) -> CallToolResult:
+    """Pick the upgrade at zero-based index choice in the open level-up panel. With no panel open it succeeds and changes nothing (dialogWasOpen false). Assisted."""
+    return await _harness(harness.build_dismiss_levelup(choice), variant, timeout)
+
+
+@mcp.tool()
+async def load(
+    character: str | None = None,
+    tier: int | None = None,
+    stage: int | None = None,
+    seed: int | None = None,
+    level: str | None = None,
+    map: int | None = None,
+    unseeded: bool = False,
+    variant: str | None = None,
+    timeout: float = 10.0,
+) -> CallToolResult:
+    """Start a run through the character screen's path. character is Sir Oofie, Fox or CL4NK (case and punctuation ignored), tier 0 to 2, stage 0 up to the tier (a later stage is reached by playing the earlier ones through the game's rules), seed the starting seed; omitted fields keep the character screen's choice and a clock-derived seed. level, map and unseeded are PC arguments and are refused before anything is sent. The game saves progress for the run, so use only the dedicated profile. Assisted."""
+    return await _harness(harness.build_load(character, tier, stage, seed, level, map, unseeded), variant, timeout)
 
 
 def main() -> None:
